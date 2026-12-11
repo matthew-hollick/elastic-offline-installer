@@ -14,3 +14,5 @@ audit-report.html
 test/.task/
 test/stub.pid
 test/stub.log
+test/ear.pid
+test/ear.log

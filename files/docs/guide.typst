@@ -30,7 +30,7 @@
   abstract: none,
   thanks: none,
   cols: 1,
-  margin: (x: 22mm, y: 24mm),
+  margin: (x: 14mm, y: 16mm),
   paper: "a4",
   lang: "en",
   region: "US",
@@ -88,7 +88,8 @@
     },
   )
 
-  set par(justify: true, leading: linestretch * 0.65em)
+  // ragged right: justified lines stretch badly around unbreakable inline code
+  set par(justify: false, leading: linestretch * 0.65em)
   set text(lang: lang, region: region, size: fontsize)
   set text(font: font) if font != none
   show math.equation: set text(font: mathfont) if mathfont != none
@@ -136,7 +137,9 @@
     it,
   )
 
+  // pandoc wraps tables in align(center) with auto column alignment; left-align the cells
   show table: it => block(width: 100%)[
+    #set align(left)
     #set table(
       inset: 7pt,
       stroke: (x, y) => if y == 0 {

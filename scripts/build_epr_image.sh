@@ -6,7 +6,7 @@ set -euo pipefail
 
 STACK_VERSION="${STACK_VERSION:?STACK_VERSION is required}"
 CONTAINER_PLATFORM="${CONTAINER_PLATFORM:-linux/amd64}"
-EPR_VERSION="${EPR_VERSION:-latest}"
+EPR_VERSION="${EPR_VERSION:?EPR_VERSION is required (set in Taskfile.yaml)}"
 PACKAGES_DIR="$(realpath -m "${PACKAGES_DIR:-dist/epr/packages}")"
 OUT_DIR="$(realpath -m "${OUT_DIR:-dist/containers}")"
 BUILDAH_IMAGE="${BUILDAH_IMAGE:-quay.io/buildah/stable:latest}"
@@ -21,10 +21,6 @@ mkdir -p "$OUT_DIR"
 tar_name="elastic-epr-${STACK_VERSION}"
 # no exists-skip: tar name doesn't reflect changing package contents — always rebuild
 
-if [[ "$EPR_VERSION" == "latest" ]]; then
-  EPR_VERSION=$(curl -fsSL https://api.github.com/repos/elastic/package-registry/releases/latest \
-    | grep -oP '"tag_name":\s*"\K[^"]+')
-fi
 BASE_IMAGE="docker.elastic.co/package-registry/package-registry:${EPR_VERSION}"
 IMAGE_NAME="elastic-epr:${STACK_VERSION}"
 

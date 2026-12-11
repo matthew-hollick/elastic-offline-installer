@@ -75,35 +75,24 @@ DEB_PREFIXES=(
   logstash/logstash
 )
 
-fetch() {
-  local url="$1" dest="$2" attempt
-  mkdir -p "$(dirname "$dest")"
-  if [[ -f "$dest" ]]; then
-    echo "  exists: ${dest#"$OUT_DIR"/}"
+# shellcheck source=SCRIPTDIR/lib.sh
+source "$(dirname "$0")/lib.sh"
+
+# get <url> <dest>: fetch unless <dest> already exists
+get() {
+  if [[ -f "$2" ]]; then
+    echo "  exists: ${2#"$OUT_DIR"/}"
     return
   fi
-  echo "  downloading: $(basename "$dest")"
-  # -C - resumes the .part across attempts; --retry-all-errors covers
-  # CURLE_RECV_ERROR (56) which --retry alone doesn't retry on
-  for attempt in 1 2 3 4 5; do
-    if curl -fsSL -C - --retry 2 --retry-all-errors --connect-timeout 30 \
-         -o "$dest.part" "$url"; then
-      mv "$dest.part" "$dest"
-      return
-    fi
-    echo "  attempt $attempt/5 failed ($(basename "$dest")); retrying" >&2
-    sleep "$((attempt * 3))"
-  done
-  rm -f "$dest.part"
-  echo "error: download failed: $url" >&2
-  return 1
+  echo "  downloading: $(basename "$2")"
+  fetch "$1" "$2"
 }
 
 download() {
   local path="$1"
-  fetch "$BASE/$path"        "$OUT_DIR/downloads/$path"
-  fetch "$BASE/$path.sha512" "$OUT_DIR/downloads/$path.sha512"
-  fetch "$BASE/$path.asc"    "$OUT_DIR/downloads/$path.asc"
+  get "$BASE/$path"        "$OUT_DIR/downloads/$path"
+  get "$BASE/$path.sha512" "$OUT_DIR/downloads/$path.sha512"
+  get "$BASE/$path.asc"    "$OUT_DIR/downloads/$path.asc"
 }
 
 echo "== stack $STACK_VERSION, target arch $TARGET_ARCH -> $OUT_DIR"
@@ -114,7 +103,7 @@ for p in "${DEB_PREFIXES[@]}";     do download "$p-${STACK_VERSION}-${TARGET_ARC
 
 # Elastic's release signing key — lets the offline side verify the .asc
 # signatures carried alongside every artifact.
-fetch "https://artifacts.elastic.co/GPG-KEY-elasticsearch" "$OUT_DIR/GPG-KEY-elasticsearch"
+get "https://artifacts.elastic.co/GPG-KEY-elasticsearch" "$OUT_DIR/GPG-KEY-elasticsearch"
 
 # Elastic Defend client-side artifacts — detection signatures, behavioral
 # models, blocklists/exception lists etc. ("fingerprints" the endpoint
@@ -127,10 +116,10 @@ echo "== endpoint artifacts (artifacts.security.elastic.co)"
 command -v unzip >/dev/null || { echo "error: 'unzip' not found" >&2; exit 1; }
 ep_base="https://artifacts.security.elastic.co"
 mzip="$OUT_DIR/downloads/endpoint/manifest/artifacts-${STACK_VERSION}.zip"
-fetch "$ep_base/downloads/endpoint/manifest/artifacts-${STACK_VERSION}.zip" "$mzip"
+get "$ep_base/downloads/endpoint/manifest/artifacts-${STACK_VERSION}.zip" "$mzip"
 while read -r rel; do
   dest="$OUT_DIR$rel"
-  fetch "$ep_base$rel" "$dest"
+  get "$ep_base$rel" "$dest"
   echo "$(basename "$dest")  $dest" | sha256sum -c - >/dev/null \
     || { echo "error: sha256 mismatch on $rel" >&2; rm -f "$dest"; exit 1; }
 done < <(unzip -p "$mzip" manifest.json | python3 -c '
@@ -157,7 +146,7 @@ while IFS=$'\t' read -r name url md5; do
     continue
   fi
   rm -f "$geo_dir/$name"
-  fetch "$url" "$geo_dir/$name"
+  get "$url" "$geo_dir/$name"
   echo "$md5  $geo_dir/$name" | md5sum -c - >/dev/null \
     || { echo "error: md5 mismatch on $name" >&2; rm -f "$geo_dir/$name"; exit 1; }
 done < <(echo "$manifest" | python3 -c '
@@ -175,7 +164,21 @@ print(json.dumps(es, indent=1))
 ' > "$geo_dir/database.json"
 echo "  wrote geoip/database.json (rewrite __EAR_BASE_URL__ at deploy)"
 
-echo "== verifying sha512 checksums"
-cd "$OUT_DIR"
-find . -name '*.sha512' -execdir sha512sum -c {} +
-echo "== all artifacts verified in $OUT_DIR"
+# Every artifact must carry a valid signature from Elastic's release key.
+# (The .sha512 files come from the same server, so they only catch damaged
+# downloads; `task verify` still checks them before packaging.)
+echo "== verifying .asc signatures against GPG-KEY-elasticsearch"
+command -v gpgv >/dev/null || { echo "error: 'gpgv' not found (apt install gpgv)" >&2; exit 1; }
+keyring="$(mktemp)"
+trap 'rm -f "$keyring"' EXIT
+gpg --dearmor < "$OUT_DIR/GPG-KEY-elasticsearch" > "$keyring"
+n=0
+while IFS= read -r -d '' asc; do
+  if ! out=$(gpgv --keyring "$keyring" "$asc" "${asc%.asc}" 2>&1); then
+    echo "$out" >&2
+    echo "error: bad signature: ${asc#"$OUT_DIR"/}" >&2
+    exit 1
+  fi
+  n=$((n + 1))
+done < <(find "$OUT_DIR/downloads" -name '*.asc' -print0)
+echo "== $n artifacts verified in $OUT_DIR"

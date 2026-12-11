@@ -23,6 +23,16 @@
 
 (ear-site) {
 	root * /opt/ear
+
+	# apt repository (/apt, built by `task build:apt`). reprepro state is
+	# kept out of the docroot; refuse it anyway should it ever be copied in.
+	@apt-internal path /apt/conf/* /apt/db/*
+	respond @apt-internal 404
+	# Release/InRelease/Packages are rewritten on every refresh — make
+	# clients revalidate instead of caching stale (signature-mismatched)
+	# indices.
+	header /apt/dists/* Cache-Control "no-cache"
+
 	file_server browse
 	encode zstd gzip
 }

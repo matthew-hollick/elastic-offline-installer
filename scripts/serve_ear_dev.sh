@@ -32,6 +32,9 @@ cat > "$conf" <<EOF
 
 :$PORT {
 	root * $ROOT
+	@apt-internal path /apt/conf/* /apt/db/*
+	respond @apt-internal 404
+	header /apt/dists/* Cache-Control "no-cache"
 	encode zstd gzip
 	file_server browse
 }
