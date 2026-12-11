@@ -11,7 +11,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IMAGE="${AUDITOR_IMAGE:-cincproject/auditor:7.3.4}"
+IMAGE="${AUDITOR_IMAGE:-cincproject/auditor:@AUDITOR_VERSION@}"
 
 if [[ "${1:-}" != "" && -f "${1:-}" ]]; then
   INPUTS="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"

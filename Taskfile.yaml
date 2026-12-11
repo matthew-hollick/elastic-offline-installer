@@ -2,15 +2,15 @@ version: '3'
 
 # Offline Elastic installer pipeline.
 #   task download    # fetch everything for the EAR/EPR/containers
-#   task build       # build the package-registry binary
+#   task build       # build the signed apt repo + package-registry binary
 #   task package     # verify + tar up dist/ for transfer
 #
 # Override vars on the CLI, e.g.:  task download:ear TARGET_ARCH=arm64
 
 vars:
-  STACK_VERSION: "9.5.7"          # keep in sync with README
-  TARGET_ARCH: amd64              # target servers (amd64|arm64); dev laptop is arm
-  EPR_VERSION: latest             # package-registry git tag
+  STACK_VERSION: "9.6.0"          # keep in sync with README
+  TARGET_ARCH: amd64              # target servers (amd64|arm64): debs, binaries, tools, images
+  EPR_VERSION: v1.41.2            # package-registry git tag
   SNMP_EXPORTER_VERSION: v0.31.0
   TRIVY_VERSION: "0.76.2"             # docker-tag form (gh tag adds the 'v')
   CHECKOV_VERSION: 3.4.6
@@ -21,13 +21,13 @@ vars:
   VENOM_VERSION: v1.3.0               # ovhcom/venom integration-test runner
   SKOPEO_VERSION: v1.25.1             # quay.io/skopeo/stable tag (lags gh releases); also the puller bootstrap
   BUILDAH_VERSION: v1.46.1
-  CONTAINER_PLATFORM: linux/amd64
+  CONTAINER_PLATFORM: linux/{{.TARGET_ARCH}}
   # Managed containers: <project>:<local-name>:<upstream-ref>:<tag> per line.
   #   project     -> dist/containers/<project>/ AND the Harbor project on push
   #   local-name  -> <local>-<tag>.tar.gz filename AND Harbor repo name
   #   upstream-ref-> registry/repo/path (no tag)
   #   tag         -> literal tag (templated from the version vars above)
-  # Custom-built images (e.g. EPR) live under download:containers:custom:*.
+  # The EPR image is built separately (opt-in): task build:epr-image.
   CONTAINERS: |
     elastic:elastic-agent:docker.elastic.co/elastic-agent/elastic-agent:{{.STACK_VERSION}}
     elastic:logstash:docker.elastic.co/logstash/logstash:{{.STACK_VERSION}}
@@ -41,13 +41,21 @@ vars:
     audit:venom:ovhcom/venom:{{.VENOM_VERSION}}
     tools:skopeo:quay.io/skopeo/stable:{{.SKOPEO_VERSION}}
     tools:buildah:quay.io/buildah/stable:{{.BUILDAH_VERSION}}
-  CADDY_VERSION: latest             # static binary serving the EAR over HTTPS
-  DIAG_VERSION: latest              # elastic/support-diagnostics release tag
+  CADDY_VERSION: v2.11.9            # static binary serving the EAR over HTTPS
+  DIAG_VERSION: v9.5.1              # elastic/support-diagnostics release tag
+  JRE_RELEASE: "jdk-21.0.13.1+2"    # Temurin release name (dist/tools JRE)
+  ELASTIC_PACKAGE_VERSION: v0.128.0 # dist/tools + build:integration
   ML_MODELS: elser_model_2_linux-x86_64   # space-separated; see download_models.sh header
   DOCS_BUILDER_VERSION: "1.84.0"      # elastic/docs-builder release (linux/amd64 only)
   DOCS_ENVIRONMENT: air-gapped        # assembler.yml environment for the docs build
   PANDOC_VERSION: "3.14"              # md -> typst engine for the guide PDF (download pin)
   TYPST_VERSION: "0.15.1"             # pdf typesetter (download pin; Rust, any arch)
+  KUBECTL_VERSION: v1.37.4            # dist/tools CLIs; kubectl within one minor of the clusters
+  HELM_VERSION: v4.3.3
+  KUSTOMIZE_VERSION: v5.8.3           # gh tag is kustomize/<ver>
+  K9S_VERSION: v0.60.0
+  APT_GPG_KEY_ID: "6C6260319DC79293B6A87B17D6D17CB9CAD5B371"                  # signs dist/ear/apt (gpg --list-secret-keys --keyid-format long)
+  APT_CODENAME: stable                # apt suite, as upstream: deb <ear>/apt stable main
   DIST_DIR: dist
 
 tasks:
@@ -63,7 +71,7 @@ tasks:
       - task: package
 
   download:
-    desc: "Download everything (EAR artifacts, integrations, containers, webserver, tools, feeds). Opt-in extras, excluded for size/arch: download:docs (amd64 only), download:models"
+    desc: "Download everything (EAR artifacts, integrations, containers, webserver, tools, feeds). Opt-in extras, excluded for size/arch: download:models, build:docs (amd64 only), build:epr-image"
     deps: [download:ear, download:integrations, download:containers, download:webserver, download:tools, download:feeds]
 
   download:ear:
@@ -88,9 +96,19 @@ tasks:
     cmds: [./scripts/download_webserver.sh]
 
   download:tools:
-    desc: support-diagnostics, Temurin JRE and elastic-package into dist/tools
+    desc: support-diagnostics, Temurin JRE, elastic-package, kubectl, helm, kustomize and k9s into dist/tools; audit profile into dist/audit
     env:
       DIAG_VERSION: "{{.DIAG_VERSION}}"
+      JRE_RELEASE: "{{.JRE_RELEASE}}"
+      ELASTIC_PACKAGE_VERSION: "{{.ELASTIC_PACKAGE_VERSION}}"
+      TARGET_ARCH: "{{.TARGET_ARCH}}"
+      STACK_VERSION: "{{.STACK_VERSION}}"
+      AUDITOR_VERSION: "{{.AUDITOR_VERSION}}"
+      APT_CODENAME: "{{.APT_CODENAME}}"
+      KUBECTL_VERSION: "{{.KUBECTL_VERSION}}"
+      HELM_VERSION: "{{.HELM_VERSION}}"
+      KUSTOMIZE_VERSION: "{{.KUSTOMIZE_VERSION}}"
+      K9S_VERSION: "{{.K9S_VERSION}}"
       OUT_DIR: "{{.DIST_DIR}}/tools"
     cmds: [./scripts/download_tools.sh]
 
@@ -106,8 +124,8 @@ tasks:
       OUT_DIR: "{{.DIST_DIR}}/ear/models"
     cmds: [./scripts/download_models.sh]
 
-  download:docs:
-    desc: "Build the docs site via Elastic's docs-builder container (linux/amd64 hosts only — WSL box)"
+  build:docs:
+    desc: "Opt-in: build the docs site via Elastic's docs-builder container into dist/ear/docs (linux/amd64 hosts only)"
     env:
       DOCS_BUILDER_VERSION: "{{.DOCS_BUILDER_VERSION}}"
       DOCS_ENVIRONMENT: "{{.DOCS_ENVIRONMENT}}"
@@ -137,8 +155,8 @@ tasks:
       OUT_DIR: "{{.DIST_DIR}}/containers"
     cmds: [./scripts/save_containers.sh]
 
-  download:containers:custom:epr:
-    desc: "Build the EPR distribution image (registry+packages) via buildah container"
+  build:epr-image:
+    desc: "Opt-in: build the EPR distribution image (registry + packages) via a privileged buildah container"
     deps: [download:integrations]
     env:
       STACK_VERSION: "{{.STACK_VERSION}}"
@@ -150,11 +168,28 @@ tasks:
     cmds: [./scripts/build_epr_image.sh]
 
   build:
-    desc: Build all components
-    deps: [build:epr, download:containers:custom:epr]
+    desc: Build the signed apt repo (asks for the key passphrase first), then package-registry
+    cmds:
+      - task: build:apt
+      - task: build:epr
+
+  build:apt:
+    desc: "Signed apt repo of the downloaded stack debs into dist/ear/apt (needs reprepro + APT_GPG_KEY_ID)"
+    env:
+      APT_GPG_KEY_ID: "{{.APT_GPG_KEY_ID}}"
+      APT_CODENAME: "{{.APT_CODENAME}}"
+      STACK_VERSION: "{{.STACK_VERSION}}"
+      TARGET_ARCH: "{{.TARGET_ARCH}}"
+      EAR_DIR: "{{.DIST_DIR}}/ear"
+      OUT_DIR: "{{.DIST_DIR}}/ear/apt"
+      STATE_DIR: .build/apt
+    cmds: [./scripts/build_apt.sh]
 
   build:integration:
     desc: "Build a custom integration zip. Usage: task build:integration -- <git-url> [subdir] [ref]"
+    env:
+      ELASTIC_PACKAGE_VERSION: "{{.ELASTIC_PACKAGE_VERSION}}"
+      DIST_TOOLS: "{{.DIST_DIR}}/tools"
     cmds:
       - ./scripts/build_integration.sh {{.CLI_ARGS}}
 
@@ -162,6 +197,7 @@ tasks:
     desc: Compile package-registry and assemble dist/epr (binary, config, unit)
     env:
       EPR_VERSION: "{{.EPR_VERSION}}"
+      TARGET_ARCH: "{{.TARGET_ARCH}}"
       OUT_DIR: "{{.DIST_DIR}}/epr"
     cmds: [./scripts/build_epr.sh]
 

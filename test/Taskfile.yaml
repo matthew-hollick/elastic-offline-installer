@@ -1,13 +1,15 @@
 version: '3'
 
 # Local test environment: start-local dev cluster + auditor smoke tests.
-#   task up            # start ES+Kibana 9.5.7 containers
-#   task auditor       # all controls (EAR/EPR via stub, ES/Kibana real)
-#   task auditor:es    # ES + Kibana controls only (no stub needed)
-#   task stub / stub:stop / down / uninstall
+#   task up            # start ES+Kibana at the main Taskfile's STACK_VERSION
+#   task auditor       # all controls (EAR via dev Caddy, EPR via stub, ES/Kibana real)
+#   task auditor:es    # ES + Kibana controls only
+#   task ear / ear:stop / stub / stub:stop / down / uninstall
 
 vars:
-  STACK_VERSION: "9.5.7"
+  STACK_VERSION:
+    sh: |
+      grep -oP '^  STACK_VERSION:\s*"\K[^"]+' ../Taskfile.yaml
 
 tasks:
   default:
@@ -41,40 +43,54 @@ tasks:
   inputs:
     desc: Generate inputs.local.yml from elastic-start-local/.env credentials
     deps: [up]
-    sources: [elastic-start-local/.env]
+    sources: [elastic-start-local/.env, Taskfile.yaml]
     generates: [inputs.local.yml]
     cmds:
       - |
         . ./elastic-start-local/.env
         cat > inputs.local.yml <<EOF
-        ear_url: http://127.0.0.1:9911
+        ear_url: http://127.0.0.1:9988
         epr_url: http://127.0.0.1:9911
         es_url: ${ES_LOCAL_URL:-http://localhost:9200}
         kibana_url: http://localhost:${KIBANA_LOCAL_PORT:-5601}
-        stack_version: "{{.STACK_VERSION}}"
         es_user: elastic
         es_password: ${ES_LOCAL_PASSWORD}
         insecure: true
         EOF
         echo "wrote inputs.local.yml (elastic password from .env)"
 
+  ear:
+    desc: Serve ../dist/ear with the dev Caddy (production rules) on :9988
+    status:
+      - curl -fsS -o /dev/null http://127.0.0.1:9988/GPG-KEY-elasticsearch
+    cmds:
+      # real sh: task's built-in shell has no $! or kill
+      - sh -c 'cd .. && { nohup ./scripts/serve_ear_dev.sh > test/ear.log 2>&1 & echo $! > test/ear.pid; }'
+      - for i in $(seq 20); do curl -fs -o /dev/null http://127.0.0.1:9988/GPG-KEY-elasticsearch && break; sleep 0.5; done
+      - curl -fsS -o /dev/null http://127.0.0.1:9988/GPG-KEY-elasticsearch && echo "ear up (pid $(cat ear.pid))"
+
+  ear:stop:
+    desc: Stop the dev Caddy
+    cmds:
+      - sh -c 'test -f ear.pid && kill "$(cat ear.pid)" && rm ear.pid || echo "no ear.pid — not running via task"'
+
   stub:
-    desc: Start the EAR/EPR dev stub on :9911 (serves ../dist/ear + canned EPR)
+    desc: Start the EPR dev stub on :9911 (canned /health, /search, package zip)
     status:
       - curl -fsS -o /dev/null http://127.0.0.1:9911/health
     cmds:
-      - nohup env EAR_DIR=../dist/ear python3 stub.py > stub.log 2>&1 & echo $! > stub.pid
+      - sh -c 'nohup python3 stub.py > stub.log 2>&1 & echo $! > stub.pid'
       - sleep 1
       - curl -fsS -o /dev/null http://127.0.0.1:9911/health && echo "stub up (pid $(cat stub.pid))"
 
   stub:stop:
-    desc: Stop the EAR/EPR dev stub
+    desc: Stop the EPR dev stub
     cmds:
-      - test -f stub.pid && kill "$(cat stub.pid)" && rm stub.pid || echo "no stub.pid — not running via task"
+      - sh -c 'test -f stub.pid && kill "$(cat stub.pid)" && rm stub.pid || echo "no stub.pid — not running via task"'
 
   auditor:
-    desc: Run ALL auditor controls (EAR/EPR stub + real ES/Kibana)
-    deps: [inputs, stub]
+    desc: Run ALL auditor controls (dev Caddy EAR, EPR stub, real ES/Kibana)
+    deps: [inputs, ear, stub]
     cmds:
       - ../dist/audit/run.sh inputs.local.yml {{.CLI_ARGS}}
 
@@ -85,10 +101,10 @@ tasks:
       - ../dist/audit/run.sh inputs.local.yml --controls es-root es-cluster-health es-disk-space es-requires-auth kibana-status kibana-login-page {{.CLI_ARGS}}
 
   auditor:ear:
-    desc: EAR controls against the dev stub
-    deps: [inputs, stub]
+    desc: EAR controls against the dev Caddy
+    deps: [inputs, ear]
     cmds:
-      - ../dist/audit/run.sh inputs.local.yml --controls ear-gpg-key ear-artifact-checksum ear-endpoint-artifacts ear-geoip-manifest ear-kev-feed {{.CLI_ARGS}}
+      - ../dist/audit/run.sh inputs.local.yml --controls ear-gpg-key ear-artifact-checksum ear-apt-release ear-apt-signature ear-apt-index ear-apt-packages ear-apt-pool ear-apt-internal-hidden ear-endpoint-artifacts ear-geoip-manifest ear-kev-feed {{.CLI_ARGS}}
 
   auditor:epr:
     desc: EPR controls against the dev stub

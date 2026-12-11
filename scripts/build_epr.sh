@@ -4,19 +4,15 @@
 # so this requires git and go (both provided via mise).
 set -euo pipefail
 
-EPR_VERSION="${EPR_VERSION:-latest}"
+EPR_VERSION="${EPR_VERSION:?EPR_VERSION is required (set in Taskfile.yaml)}"
+TARGET_ARCH="${TARGET_ARCH:-amd64}"
 OUT_DIR="$(realpath -m "${OUT_DIR:-dist/epr}")"
 BUILD_DIR="$(realpath -m "${BUILD_DIR:-.build}")"
 
-for tool in git go curl; do
+for tool in git go; do
   command -v "$tool" >/dev/null || { echo "error: '$tool' not found (mise install?)" >&2; exit 1; }
 done
 
-if [[ "$EPR_VERSION" == "latest" ]]; then
-  EPR_VERSION=$(curl -fsSL https://api.github.com/repos/elastic/package-registry/releases/latest \
-    | grep -oP '"tag_name":\s*"\K[^"]+')
-  echo "== resolved latest package-registry release: $EPR_VERSION"
-fi
 
 src="$BUILD_DIR/package-registry"
 if [[ ! -d "$src/.git" ]]; then
@@ -31,8 +27,8 @@ else
   git -C "$src" checkout -q FETCH_HEAD
 fi
 
-echo "== building package-registry"
-(cd "$src" && CGO_ENABLED=0 go build -trimpath -o "$OUT_DIR/bin/package-registry" .)
+echo "== building package-registry (linux/$TARGET_ARCH)"
+(cd "$src" && CGO_ENABLED=0 GOOS=linux GOARCH="$TARGET_ARCH" go build -trimpath -o "$OUT_DIR/bin/package-registry" .)
 
 mkdir -p "$OUT_DIR/packages"
 cp files/epr/config.yml files/epr/epr.service "$OUT_DIR/"

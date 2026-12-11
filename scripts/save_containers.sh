@@ -12,7 +12,7 @@
 # tars `docker load` can consume. The tool image itself can't pull itself, so
 # it's fetched with a plain `docker pull` bootstrap first. Custom-built images
 # (elastic-epr) land in the same per-project dirs via
-# download:containers:custom:* tasks.
+# build:epr-image task.
 #
 # Files <local>-<tag>.tar.gz under OUT_DIR/<project>/ are skipped, so re-runs
 # only fetch what's missing. CONTAINER_PLATFORM selects the bundle arch.

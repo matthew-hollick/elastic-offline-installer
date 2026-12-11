@@ -1,3 +1,4 @@
+# @VARS@ are filled in from Taskfile.yaml when download:tools copies this to dist/audit.
 name: elastic-offline-smoke
 title: Elastic offline bundle smoke tests
 maintainer: elastic-offline-installer
@@ -26,7 +27,15 @@ inputs:
     required: true
   - name: stack_version
     type: string
-    value: "9.5.7"
+    value: "@STACK_VERSION@"
+  - name: target_arch
+    description: deb architecture of the bundle (Taskfile TARGET_ARCH)
+    type: string
+    value: "@TARGET_ARCH@"
+  - name: apt_suite
+    description: EAR apt repository suite (Taskfile APT_CODENAME)
+    type: string
+    value: "@APT_CODENAME@"
   - name: es_user
     type: string
     value: elastic

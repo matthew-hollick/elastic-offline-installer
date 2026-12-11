@@ -24,7 +24,7 @@ set -euo pipefail
 
 PANDOC_VERSION="${PANDOC_VERSION:-3.14}"
 TYPST_VERSION="${TYPST_VERSION:-0.15.1}"
-STACK_VERSION="${STACK_VERSION:-9.5.7}"
+STACK_VERSION="${STACK_VERSION:-9.6.0}"
 DOCS_INPUT="${DOCS_INPUT:-README.md}"
 DOCS_TITLE="${DOCS_TITLE:-Elastic Offline Installer}"
 DOCS_SUBTITLE="${DOCS_SUBTITLE:-Air-gapped Elastic Stack deployment & operations guide}"
@@ -81,7 +81,7 @@ repo_root="$(realpath .)"
   -o "$OUT_FILE" --pdf-engine=typst \
   --pdf-engine-opt="--root=$repo_root" \
   --shift-heading-level-by=-1 \
-  -V template="/${TEMPLATE#$repo_root}" \
+  -V template="/${TEMPLATE#"$repo_root"}" \
   -V title="$DOCS_TITLE" \
   -V subtitle="$DOCS_SUBTITLE" \
   -V date="Elastic Stack $STACK_VERSION — generated $(date +%Y-%m-%d)" \

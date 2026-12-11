@@ -25,30 +25,15 @@ mkdir -p "$OUT_DIR"
 read -ra models <<< "$ML_MODELS"
 ((${#models[@]})) || { echo "error: ML_MODELS is empty" >&2; exit 1; }
 
-fetch() {
-  local url="$1" dest="$2" attempt
-  echo "  downloading: $(basename "$dest")"
-  # -C - resumes the .part across attempts; --retry-all-errors covers
-  # CURLE_RECV_ERROR (56) which --retry alone doesn't retry on
-  for attempt in 1 2 3 4 5; do
-    if curl -fsSL -C - --retry 2 --retry-all-errors --connect-timeout 30 \
-         -o "$dest.part" "$url"; then
-      mv "$dest.part" "$dest"
-      return
-    fi
-    echo "  attempt $attempt/5 failed ($(basename "$dest")); retrying" >&2
-    sleep "$((attempt * 3))"
-  done
-  rm -f "$dest.part"
-  echo "error: download failed: $url" >&2
-  return 1
-}
+# shellcheck source=SCRIPTDIR/lib.sh
+source "$(dirname "$0")/lib.sh"
 
 for model in "${models[@]}"; do
   echo "== $model"
 
   # always refresh the manifest — it's tiny and carries the .pt checksum
   meta="$OUT_DIR/$model.metadata.json"
+  echo "  downloading: $(basename "$meta")"
   fetch "$BASE/$model.metadata.json" "$meta"
   read -r sha vocab < <(python3 -c '
 import json, sys
@@ -69,6 +54,7 @@ print(d["sha256"], d.get("vocabulary_file") or "")
     if [[ -f "$dest" ]]; then
       echo "  exists: $(basename "$dest")"
     else
+      echo "  downloading: $(basename "$dest")"
       fetch "$BASE/$f" "$dest"
     fi
   done

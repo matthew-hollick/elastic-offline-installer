@@ -7,17 +7,21 @@
 # e.g.: ./scripts/build_integration.sh \
 #         https://github.com/FortytwoM/elastic-nessus-integration nessus
 #
-# Uses the elastic-package CLI (downloaded once into .build/tools).
+# Uses the elastic-package CLI from dist/tools (task download:tools), or a
+# host-arch copy of the same version cached in .build/tools.
 # The resulting unsigned zip lands in OUT_DIR; serving it requires the
 # registry to run with -require-package-signatures=false (set in
 # epr.service) since only Elastic can sign packages.
 set -euo pipefail
+# shellcheck source=SCRIPTDIR/lib.sh
+source "$(dirname "$0")/lib.sh"
 
 REPO_URL="${1:?usage: $0 <git-url> [package-subdir] [git-ref]}"
 SUBDIR="${2:-}"
 GIT_REF="${3:-}"
 
-ELASTIC_PACKAGE_VERSION="${ELASTIC_PACKAGE_VERSION:-latest}"
+ELASTIC_PACKAGE_VERSION="${ELASTIC_PACKAGE_VERSION:?ELASTIC_PACKAGE_VERSION is required (set in Taskfile.yaml)}"
+DIST_TOOLS="$(realpath -m "${DIST_TOOLS:-dist/tools}")"
 OUT_DIR="$(realpath -m "${OUT_DIR:-dist/epr/packages}")"
 BUILD_DIR="$(realpath -m "${BUILD_DIR:-.build}")"
 TOOLS_DIR="$BUILD_DIR/tools"
@@ -33,39 +37,34 @@ done
 [[ -z "$GIT_REF" || "$GIT_REF" =~ ^[A-Za-z0-9._/-]+$ ]] \
   || { echo "error: suspicious GIT_REF '$GIT_REF'" >&2; exit 1; }
 
-# --- 1. elastic-package binary (cached in .build/tools) -------------------
-case "$(uname -m)" in
-  x86_64)         GO_ARCH="amd64" ;;
-  aarch64|arm64)  GO_ARCH="arm64" ;;
-  *) echo "error: unsupported host arch '$(uname -m)'" >&2; exit 1 ;;
-esac
-
-ep="$TOOLS_DIR/elastic-package"
+# --- 1. elastic-package: dist/tools' copy if it runs here, else a host-arch
+# copy of the same pinned version cached in .build/tools
+ep="$DIST_TOOLS/elastic-package"
+if ! "$ep" version >/dev/null 2>&1; then
+  case "$(uname -m)" in
+    x86_64)         GO_ARCH="amd64" ;;
+    aarch64|arm64)  GO_ARCH="arm64" ;;
+    *) echo "error: unsupported host arch '$(uname -m)'" >&2; exit 1 ;;
+  esac
+  ep="$TOOLS_DIR/elastic-package-$ELASTIC_PACKAGE_VERSION-$GO_ARCH"
+fi
 if [[ ! -x "$ep" ]]; then
-  if [[ "$ELASTIC_PACKAGE_VERSION" == "latest" ]]; then
-    ELASTIC_PACKAGE_VERSION=$(curl -fsSL https://api.github.com/repos/elastic/elastic-package/releases/latest \
-      | grep -oP '"tag_name":\s*"\K[^"]+')
-  fi
   ver="${ELASTIC_PACKAGE_VERSION#v}"
   echo "== fetching elastic-package $ELASTIC_PACKAGE_VERSION (linux/$GO_ARCH)"
-
   tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
   base="https://github.com/elastic/elastic-package/releases/download/${ELASTIC_PACKAGE_VERSION}"
   tarball="elastic-package_${ver}_linux_${GO_ARCH}.tar.gz"
-  curl -fsSL --retry 3 -o "$tmp/$tarball" "$base/$tarball"
-  curl -fsSL --retry 3 -o "$tmp/checksums.txt" "$base/elastic-package_${ver}_checksums.txt"
+  fetch "$base/$tarball" "$tmp/$tarball"
+  fetch "$base/elastic-package_${ver}_checksums.txt" "$tmp/checksums.txt"
   line=$(grep "  $tarball\$" "$tmp/checksums.txt")
-  hashlen=$(echo "$line" | awk '{print length($1)}')
-  case "$hashlen" in
+  case "$(awk '{print length($1)}' <<<"$line")" in
     64)  sum=sha256sum ;;
     128) sum=sha512sum ;;
     *) echo "error: unexpected checksum format" >&2; exit 1 ;;
   esac
   (cd "$tmp" && echo "$line" | $sum -c -)
-
-  mkdir -p "$TOOLS_DIR"
-  tar -xzf "$tmp/$tarball" -C "$TOOLS_DIR" elastic-package
-  chmod +x "$ep"
+  tar -xzf "$tmp/$tarball" -C "$tmp" elastic-package
+  install -D -m 0755 "$tmp/elastic-package" "$ep"
 fi
 echo "== elastic-package: $("$ep" version 2>/dev/null || echo unknown)"
 

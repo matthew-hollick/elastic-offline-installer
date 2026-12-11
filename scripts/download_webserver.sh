@@ -2,8 +2,10 @@
 # Download the Caddy webserver (single static binary) for the EAR and
 # assemble dist/web/ with the Caddyfile and systemd unit.
 set -euo pipefail
+# shellcheck source=SCRIPTDIR/lib.sh
+source "$(dirname "$0")/lib.sh"
 
-CADDY_VERSION="${CADDY_VERSION:-latest}"
+CADDY_VERSION="${CADDY_VERSION:?CADDY_VERSION is required (set in Taskfile.yaml)}"
 TARGET_ARCH="${TARGET_ARCH:-amd64}"   # caddy uses Go arch names directly
 OUT_DIR="$(realpath -m "${OUT_DIR:-dist/web}")"
 
@@ -12,10 +14,6 @@ case "$TARGET_ARCH" in
   *) echo "error: unsupported TARGET_ARCH '$TARGET_ARCH' (amd64|arm64)" >&2; exit 1 ;;
 esac
 
-if [[ "$CADDY_VERSION" == "latest" ]]; then
-  CADDY_VERSION=$(curl -fsSL https://api.github.com/repos/caddyserver/caddy/releases/latest \
-    | grep -oP '"tag_name":\s*"\K[^"]+')
-fi
 ver="${CADDY_VERSION#v}"
 echo "== caddy $CADDY_VERSION (linux/$GO_ARCH)"
 
@@ -24,8 +22,8 @@ trap 'rm -rf "$tmp"' EXIT
 base="https://github.com/caddyserver/caddy/releases/download/${CADDY_VERSION}"
 tarball="caddy_${ver}_linux_${GO_ARCH}.tar.gz"
 
-curl -fsSL -C - --retry 2 --retry-all-errors --connect-timeout 30 -o "$tmp/$tarball" "$base/$tarball"
-curl -fsSL -C - --retry 2 --retry-all-errors --connect-timeout 30 -o "$tmp/checksums.txt" "$base/caddy_${ver}_checksums.txt"
+fetch "$base/$tarball" "$tmp/$tarball"
+fetch "$base/caddy_${ver}_checksums.txt" "$tmp/checksums.txt"
 
 echo "== verifying sha512"
 (cd "$tmp" && grep "  $tarball\$" checksums.txt | sha512sum -c -)
